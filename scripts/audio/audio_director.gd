@@ -4,6 +4,7 @@ extends Node
 signal effect_started(event_name: String)
 signal music_started(track: String)
 signal stage_changed(stage: String)
+signal audio_settings_changed(music_enabled:bool,sfx_enabled:bool)
 
 const Sfx=preload("res://scripts/audio/sfx_manager.gd")
 const TRACKS: Dictionary={
@@ -22,6 +23,7 @@ const STAGE_GAIN: Dictionary={
 }
 const CROSSFADING_SECONDS:=0.48
 const MUSIC_DEFAULT:=0.27
+const SETTINGS_FILENAME:="audio_settings.cfg"
 const NATIVE_MIX_DRAIN_MS:=100
 const ROUND_DUCK_GAIN:=0.36
 const ROUND_DUCK_ATTACK:=0.12
@@ -33,6 +35,9 @@ var _stage: String=""
 var _selected_track: String=""
 var _music_linear:float=MUSIC_DEFAULT
 var _muted:bool=false
+var _music_enabled:bool=true
+var _sfx_enabled:bool=true
+var _beginner_guidance_enabled:bool=true
 var _unlocked:bool=false
 var _autoplay_blocked:bool=false
 var _warned:Dictionary={}
@@ -44,9 +49,11 @@ func _ready() -> void:
 	# Web Audio's AudioContext is unlocked by browsers only in a user gesture.
 	_autoplay_blocked=OS.has_feature("web")
 	_unlocked=not _autoplay_blocked
+	_load_audio_settings()
 	_sfx=Sfx.new()
 	_sfx.name="Effects"
 	add_child(_sfx)
+	_sfx.set_muted(_muted or not _sfx_enabled)
 	_sfx.effect_started.connect(func(event_name:String):
 		_has_played_audio=true
 		effect_started.emit(event_name))
@@ -103,7 +110,7 @@ func _load_music(track:String) -> AudioStreamWAV:
 	return stream
 
 func _can_play() -> bool:
-	return is_inside_tree() and _unlocked and not _muted and _music_linear>0.0
+	return is_inside_tree() and _unlocked and not _muted and _music_enabled and _music_linear>0.0
 
 func _clear_slot(i:int) -> void:
 	_players[i].stop()
@@ -178,6 +185,70 @@ func set_music_volume_linear(value:float) -> void:
 		if _players[i].playing:_players[i].volume_db=linear_to_db(maxf(float(_slots[i]["gain"])*_music_linear*_round_duck,0.0001))
 	_apply_stage()
 
+## Native persistence belongs to the project-local userdata directory, even
+## when launched directly instead of through Play.cmd. Web uses Godot's user://
+## browser storage (persisted by the browser when supported).
+func audio_settings_path()->String:
+	if OS.has_feature("web"):return "user://"+SETTINGS_FILENAME
+	var test_path:String=OS.get_environment("HS_QA_AUDIO_SETTINGS_PATH")
+	if not test_path.is_empty():return test_path
+	return ProjectSettings.globalize_path("res://userdata/settings/"+SETTINGS_FILENAME)
+
+func _load_audio_settings()->void:
+	var config:=ConfigFile.new()
+	var err:=config.load(audio_settings_path())
+	if err!=OK:
+		if err!=ERR_FILE_NOT_FOUND:push_warning("Audio settings could not be read; using defaults.")
+		return
+	var music:Variant=config.get_value("audio","music_enabled",true)
+	var effects:Variant=config.get_value("audio","sfx_enabled",true)
+	_music_enabled=music if music is bool else true
+	_sfx_enabled=effects if effects is bool else true
+	var guidance:Variant=config.get_value("gameplay","beginner_guidance",true)
+	_beginner_guidance_enabled=guidance if guidance is bool else true
+
+func _save_audio_settings()->void:
+	var path:String=audio_settings_path()
+	var parent:String=ProjectSettings.globalize_path(path.get_base_dir())
+	if not DirAccess.dir_exists_absolute(parent):
+		var folder_error:=DirAccess.make_dir_recursive_absolute(parent)
+		if folder_error!=OK:
+			push_warning("Audio settings folder could not be created.")
+			return
+	var config:=ConfigFile.new()
+	config.set_value("audio","music_enabled",_music_enabled)
+	config.set_value("audio","sfx_enabled",_sfx_enabled)
+	config.set_value("gameplay","beginner_guidance",_beginner_guidance_enabled)
+	if config.save(path)!=OK:push_warning("Audio settings could not be saved.")
+
+func is_beginner_guidance_enabled()->bool:return _beginner_guidance_enabled
+
+func set_beginner_guidance_enabled(enabled:bool)->void:
+	if enabled==_beginner_guidance_enabled:return
+	_beginner_guidance_enabled=enabled
+	_save_audio_settings()
+
+func is_music_enabled()->bool:return _music_enabled
+func is_sfx_enabled()->bool:return _sfx_enabled
+
+func set_music_enabled(enabled:bool)->void:
+	if enabled==_music_enabled:return
+	_music_enabled=enabled
+	if enabled:_apply_stage()
+	else:_stop_music()
+	_save_audio_settings()
+	audio_settings_changed.emit(_music_enabled,_sfx_enabled)
+
+func set_sfx_enabled(enabled:bool)->void:
+	if enabled==_sfx_enabled:return
+	_sfx_enabled=enabled
+	if is_instance_valid(_sfx):_sfx.set_muted(_muted or not enabled)
+	# Stopping a result stinger releases music ducking without interrupting
+	# the current music voice. No muted effects can be queued or replayed.
+	if not enabled and active_music_count()>0:set_process(true)
+	_save_audio_settings()
+	audio_settings_changed.emit(_music_enabled,_sfx_enabled)
+
 func get_music_volume_linear() -> float:return _music_linear
 func current_stage() -> String:return _stage
 func current_track() -> String:return _selected_track
@@ -203,13 +274,14 @@ func get_volume_linear() -> float:return _sfx.get_volume_linear() if is_instance
 func set_volume_linear(value:float) -> void:
 	if is_instance_valid(_sfx):_sfx.set_volume_linear(value)
 func set_muted(value:bool) -> void:
+	# Legacy transient all-audio mute; must not overwrite the two saved switches.
 	_muted=value
-	if is_instance_valid(_sfx):_sfx.set_muted(value)
+	if is_instance_valid(_sfx):_sfx.set_muted(value or not _sfx_enabled)
 	if _muted:_stop_music()
 	else:_apply_stage()
 
 func play_event(event_name:String) -> bool:
-	if not _unlocked or _muted or not is_instance_valid(_sfx):return false
+	if not _unlocked or _muted or not _sfx_enabled or not is_instance_valid(_sfx):return false
 	var accepted:bool=_sfx.play_event(event_name)
 	if accepted and Sfx.ROUND_STINGERS.has(event_name):set_process(true)
 	return accepted

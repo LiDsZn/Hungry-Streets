@@ -17,7 +17,7 @@ const BoardRules = preload("res://scripts/gameplay/board_rules.gd")
 const GRID_COLS := BoardRules.COLUMNS
 const GRID_SIZE := BoardRules.SLOT_COUNT
 const MARKET_BUTTON_RECT := Rect2(1514,694,136,136)
-const READY_BUTTON_RECT := Rect2(1368,650,130,130)
+const READY_BUTTON_RECT := Rect2(1523.5,565,117,117)
 const DEPLOYMENT_COUNT_RECT := Rect2(960,680,160,76)
 const TALENT_ROW_ORIGIN := Vector2(1433,8)
 const TALENT_ROW_SIZE := Vector2(220,42)
@@ -98,6 +98,11 @@ var _market_fade_started:Dictionary={}
 var _summary_open:bool=false
 # Player intent survives normal phase transitions; visibility is derived from this.
 var _market_requested:bool=false
+var _market_blank_press:bool=false
+var _market_blank_pos:=Vector2.ZERO
+var _market_blank_round:int=-1
+var _spices_expanded:bool=false
+var _highlight_clock:float=0.0
 var _committing_pointer:bool=false
 var _stock_refresh_clock:float=0.0
 var _pending_growth_events:Array[Dictionary]=[]
@@ -210,6 +215,7 @@ func _open_match_menu() -> void:
 	_pressed_uid=-1
 	_press_on_tooltip=false
 	_guest_press_info.clear()
+	_market_blank_press=false
 	_menu_pressed=""
 	_menu_swallow_release=false
 	_menu_close_guard_until=0
@@ -243,7 +249,7 @@ func _render_match_menu() -> void:
 	_menu_nodes.clear()
 	_menu_layer.show()
 	_dim(_menu_layer,Rect2(Vector2.ZERO,DESIGN_SIZE),0.66)
-	_soft_surface(_menu_layer,Rect2(565,274,542,394),0.98,true)
+	_soft_surface(_menu_layer,Rect2(565,248,542,480),0.98,true)
 	if _match_menu_confirm:
 		_hud_text(_menu_layer,"返回大厅？",Rect2(600,302,472,69),38,GOLD)
 		_hud_text(_menu_layer,"当前对局将结束。",Rect2(590,387,492,55),24,CREAM)
@@ -253,6 +259,10 @@ func _render_match_menu() -> void:
 		_hud_text(_menu_layer,"对局菜单",Rect2(600,302,472,69),38,GOLD)
 		_menu_action("match_menu_continue",Rect2(672,402,328,70),"继续对局")
 		_menu_action("match_menu_exit",Rect2(672,510,328,70),"返回大厅",Color("#ffd0c7"))
+		if is_instance_valid(sfx) and sfx.has_method("is_music_enabled"):
+			_menu_action("match_menu_music",Rect2(602,590,216,57),"背景音乐："+ ("开启" if sfx.is_music_enabled() else "关闭"))
+			_menu_action("match_menu_guidance",Rect2(672,655,328,57),"新手指引："+ ("开启" if sfx.is_beginner_guidance_enabled() else "关闭"))
+			_menu_action("match_menu_sfx",Rect2(854,590,216,57),"音效："+ ("开启" if sfx.is_sfx_enabled() else "关闭"))
 
 func _menu_hit(p:Vector2) -> String:
 	for id:String in _menu_rects:
@@ -293,6 +303,15 @@ func _input_match_menu(event:InputEvent) -> void:
 					_menu_close_guard_pos=_logical_pos(event.position)
 					_menu_close_guard_until=Time.get_ticks_msec()+400
 					_match_menu_confirm=false
+					_render_match_menu()
+				"match_menu_music":
+					if is_instance_valid(sfx):sfx.set_music_enabled(not sfx.is_music_enabled())
+					_render_match_menu()
+				"match_menu_sfx":
+					if is_instance_valid(sfx):sfx.set_sfx_enabled(not sfx.is_sfx_enabled())
+					_render_match_menu()
+				"match_menu_guidance":
+					if is_instance_valid(sfx):sfx.set_beginner_guidance_enabled(not sfx.is_beginner_guidance_enabled())
 					_render_match_menu()
 				"match_menu_confirm_exit":_show_menu()
 
@@ -452,6 +471,7 @@ func _process(delta: float) -> void:
 	BattleSceneMotion.advance(_world_layer,delta*(9.0 if _test_fast else 1.0),state!=null and state.phase in ["service","result","finished"])
 	_animate_chefs(delta)
 	_advance_market_refills(delta)
+	_animate_action_highlights(delta)
 	if state==null or _loading:
 		return
 	if state.phase in ["selection","prep"] and not _result_animating:
@@ -527,12 +547,33 @@ func _input(event: InputEvent) -> void:
 			# Manual board/card hit testing must never click through the sidebar.
 			# Leave the event to the actual ScrollContainer / close button.
 			_last_pos=_logical_pos(event.position)
+			_market_blank_press=false
 			if not _pressed_id.is_empty():
 				_pressed_id=""
 				_pressed_uid=-1
 			if _dragging:
 				_finish_drag(Vector2(-100,-100))
 			_update_hover(_last_pos)
+			return
+	# Only a complete blank-space click closes the market. Starting a drag,
+	# using a card/button/tooltip, or moving over empty ground is not a close.
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		var at:Vector2=_logical_pos(event.position)
+		if event.pressed:
+			_market_blank_press=_is_market_blank(at)
+			if _market_blank_press:
+				_market_blank_pos=at
+				_market_blank_round=state.round_number
+				_pressed_id=""
+				_pressed_uid=-1
+				_press_on_tooltip=false
+				get_viewport().set_input_as_handled()
+				return
+		elif _market_blank_press:
+			_market_blank_press=false
+			if _market_blank_round==state.round_number and at.distance_to(_market_blank_pos)<=11.0 and _is_market_blank(at):
+				_activate("close_market")
+			get_viewport().set_input_as_handled()
 			return
 	var pressed_guest:String=""
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
@@ -559,7 +600,7 @@ func _input(event: InputEvent) -> void:
 			_pressed_uid=-1
 			_press_on_tooltip=false
 			return
-		elif not _dragging and not _press_on_tooltip and _pressed_uid>=0 and _can_position() and (_pressed_id.begins_with("market_") or _pressed_id.begins_with("hand_")):
+		elif not _dragging and not _press_on_tooltip and _pressed_uid>=0 and _can_position() and (_pressed_id.begins_with("market_") or _pressed_id.begins_with("hand_") or _pressed_id.begins_with("slot_")):
 			var release_pos:Vector2=_logical_pos(event.position)
 			if release_pos.distance_to(_pressed_pos)>11.0:
 				_last_pos=release_pos
@@ -862,7 +903,10 @@ func _render() -> void:
 		_odds_open=false
 	# The ordinary market remains the user's choice. Result/ready lock/drag
 	# temporarily hide it; mandatory choices above explicitly clear intent.
-	if not bool(_own().get("alive",false)):_market_requested=false
+	if not bool(_own().get("alive",false)):
+		_market_requested=false
+		_summary_open=false
+		_spices_expanded=false
 	_market_open=_market_requested and _phase_allows_economy() and not _dragging and _inspect_seat<0 and not _summary_open
 	_market_layer.visible=_market_open
 	# Recruitment cards must place their hover details above the modal itself.
@@ -1298,6 +1342,7 @@ func _highlight_drop(p: Vector2) -> void:
 		if current or rejected:col.a=1.0
 		marker.visible=legal or rejected
 		marker.modulate=col
+		marker.set_meta("drop_base_alpha",col.a)
 		var outline:Panel=node.get_node_or_null("DropOutline") as Panel
 		if outline==null:
 			outline=Panel.new()
@@ -1359,9 +1404,12 @@ func _render_hand() -> void:
 	var discard:Array[int]=[]
 	if state.phase=="prep" and state.has_method("hand_service_overflow_indices"):
 		discard=state.hand_service_overflow_indices(0)
-	var gears:int=inventory.size()
+	var total_gears:int=inventory.size()
+	if total_gears<=2:_spices_expanded=false
+	var expanded:bool=_spices_expanded and not _dragging
+	var gears:int=mini(total_gears,2)
 	var count_area:=Rect2(418,873,91,46)
-	_hud_text(_hand_layer,"%s/8"%n,count_area,25,GOLD if n<=8 else Color("#ff8579"))
+	_hud_text(_hand_layer,"手牌 %s"%n,count_area,22,GOLD if n<=8 else Color("#ff8579"))
 	var hand_w:float=112.0
 	var gear_w:float=100.0
 	var card_h:float=139.0
@@ -1401,22 +1449,39 @@ func _render_hand() -> void:
 			c.set_meta("will_discard",true)
 		_register("hand_%s"%i,hit_area,c)
 	var start:float=start_x+hand_span+separation
-	for i in range(gears):
-		var e:=_special_entry("equipment",str(inventory[i]))
-		var area:=Rect2(start+i*gear_stride,802,gear_w,card_h)
-		var c:=_control(_hand_layer,area,"HandSpice_%s"%i)
-		c.set_meta("hand_base_position",c.position)
-		_rare_spice_frame(c,Rect2(Vector2.ZERO,area.size))
-		_hud_text(c,"稀有香料",Rect2(2,4,gear_w-4,22),16,GOLD)
-		_texture(c,CatalogData.resolve_art(e),Rect2(7,27,gear_w-14,72))
-		_hud_text(c,str(e.get("name","")),Rect2(2,102,gear_w-4,31),16,CREAM)
-		_inspect_cards["equipment_%s"%i]=e
-		var hit_area:=area
-		if i<gears-1:hit_area.size.x=minf(gear_w,gear_stride)
-		_register("equipment_%s"%i,hit_area,c)
+	if total_gears>2:
+		var stack_toggle:=_light_action(_hand_layer,"spice_stack_toggle",Rect2(start,590 if expanded else 759,maxf(gear_span,102.0),39),"收起香料" if expanded else "香料 ×%s ▾"%total_gears,19,GOLD)
+		stack_toggle.z_index=4
+	if expanded:
+		var tray:=_soft_surface(_hand_layer,Rect2(500,630,900,164),0.97,true)
+		tray.name="RareSpiceExpandedPanel"
+		tray.z_index=2
+		var stride:float=clampf(778.0/maxf(1,float(total_gears-1)),12.0,104.0)
+		var full:float=gear_w+stride*(total_gears-1)
+		var left:float=950-full*0.5
+		for i in range(total_gears):
+			_render_inventory_spice(inventory,i,Rect2(left+i*stride,644,gear_w,card_h),stride,i==total_gears-1,3)
+	else:
+		for i in range(gears):
+			_render_inventory_spice(inventory,total_gears-gears+i,Rect2(start+i*gear_stride,802,gear_w,card_h),gear_stride,i==gears-1)
 	if _special_drag=="equipped":
 		# Explicit return action appears only during drag, without hiding cards.
 		_light_action(_hand_layer,"equipment_return",Rect2(1450,505,192,44),"取回香料",21)
+
+func _render_inventory_spice(inventory:Array,i:int,area:Rect2,stride:float,last:bool,base_z:int=0)->void:
+	var e:=_special_entry("equipment",str(inventory[i]))
+	var c:=_control(_hand_layer,area,"HandSpice_%s"%i)
+	c.z_index=base_z
+	c.set_meta("hand_base_z",base_z)
+	c.set_meta("hand_base_position",c.position)
+	_rare_spice_frame(c,Rect2(Vector2.ZERO,area.size))
+	_hud_text(c,"稀有香料",Rect2(2,4,area.size.x-4,22),16,GOLD)
+	_texture(c,CatalogData.resolve_art(e),Rect2(7,27,area.size.x-14,72))
+	_hud_text(c,str(e.get("name","")),Rect2(2,102,area.size.x-4,31),16,CREAM)
+	_inspect_cards["equipment_%s"%i]=e
+	var hit_area:=area
+	if not last:hit_area.size.x=minf(area.size.x,stride)
+	_register("equipment_%s"%i,hit_area,c)
 
 func _special_entry(kind: String, name_text: String) -> Dictionary:
 	for e: Dictionary in CatalogData.entries(kind):
@@ -1565,8 +1630,8 @@ func _render_hud() -> void:
 				_hit_nodes["close_market"]=toggle
 				_action_outline(toggle,Rect2(3,3,130,130),Color(0.70,0.91,0.82,0.76),2,"MarketOpenOutline",65)
 		if prep and state.ready_seconds_left>0.0:
-			_light_action(_hud_layer,"cancel_ready",Rect2(READY_BUTTON_RECT.position,Vector2(130,82)),"撤销就绪",22)
-			_ready_countdown_label=_hud_text(_hud_layer,"%s秒后锁定"%ceili(state.ready_seconds_left),Rect2(READY_BUTTON_RECT.position+Vector2(-13,86),Vector2(156,35)),21,GOLD)
+			_light_action(_hud_layer,"cancel_ready",Rect2(READY_BUTTON_RECT.position,Vector2(117,77)),"撤销就绪",22)
+			_ready_countdown_label=_hud_text(_hud_layer,"%s秒后锁定"%ceili(state.ready_seconds_left),Rect2(READY_BUTTON_RECT.position+Vector2(-19,77),Vector2(156,35)),21,GOLD)
 		elif _can_position():_icon_action(_hud_layer,"ready",READY_BUTTON_RECT,"可出餐","bell.svg")
 		elif prep and bool(own.get("alive",false)) and bool(own.get("confirmed",false)):_hud_text(_hud_layer,"已就绪",READY_BUTTON_RECT,27,GOLD)
 		if prep and bool(own.get("alive",false)) and _observed_seat==0:
@@ -1577,7 +1642,7 @@ func _render_hud() -> void:
 			count.set_meta("deployed",deployed)
 			count.set_meta("limit",limit)
 	if _inspect_seat<0:_render_talents_equipment()
-	if not state.last_round_summary(0).is_empty() and _choice_mode.is_empty() and not _market_open and _inspect_seat<0 and not _summary_open:
+	if bool(own.get("alive",false)) and not state.last_round_summary(0).is_empty() and _choice_mode.is_empty() and not _market_open and _inspect_seat<0 and not _summary_open:
 		_light_action(_hud_layer,"round_summary",Rect2(1490,238,164,48),"上回合明细",20)
 	_render_matchup(prep)
 	if not prep and (_market_open or _inspect_seat>=0):
@@ -1629,62 +1694,9 @@ func _render_guest_preview() -> void:
 	var specs:Array=pair.get("guest_specs",[]).duplicate(true)
 	if specs.is_empty():return
 	var rotate:bool=adapter.own_side_for_result(pair,_observed_seat)=="A"
-	if rotate:
-		for spec:Dictionary in specs:
-			spec["direction"]="R" if str(spec.get("direction","L"))=="L" else "L"
-	# At each physical entrance show a compact species roster. The visible count
-	# is people, not votes. The full original, globally ordered schedule lives
-	# in each group's detail (no loss of requirement or direction information).
-	var grouped:Dictionary={"L":{},"R":{}}
-	for i in range(specs.size()):
-		var spec:Dictionary=specs[i]
-		var species:String=str(spec.get("species",spec.get("id","")))
-		var dir:String=str(spec.get("direction","L"))
-		if not grouped.has(dir):continue
-		var e:Dictionary=CatalogData.get_entry("guest",species)
-		e["species"]=species
-		e["direction"]=dir
-		e["requirement"]=int(spec.get("initial_requirement",spec.get("requirement",1)))
-		e["initial_requirement"]=e.requirement
-		e["remaining_consumptions"]=int(e.get("max_consumptions",1))
-		e["arrival_index"]=i+1
-		e["entry_tick"]=int(spec.get("entry_tick",i*4))
-		_inspect_cards["preview_guest_%s"%i]=e.duplicate(true)
-		if not grouped[dir].has(species):grouped[dir][species]=[]
-		grouped[dir][species].append(e)
-	for dir:String in ["L","R"]:
-		var list:Dictionary=grouped[dir]
-		if list.is_empty():continue
-		var gate_x:float=116.0 if dir=="L" else 1556.0
-		var arrow:String="→" if dir=="L" else "←"
-		var total:int=0
-		for arrivals:Array in list.values():total+=arrivals.size()
-		_hud_text(_hud_layer,"%s  %s"%[arrow,total],Rect2(gate_x-74,373,148,29),24,GOLD)
-		var j:int=0
-		for species:String in list:
-			var arrivals:Array=list[species]
-			var row:int=int(j/3.0)
-			var columns:int=mini(3,list.size()-row*3)
-			var column:int=j%3
-			var area:=Rect2(gate_x-float(columns)*67.0/2.0+column*67.0,402+row*64,65,62)
-			var c:=_control(_hud_layer,area)
-			var e:Dictionary=CatalogData.get_entry("guest",species)
-			_texture(c,CatalogData.resolve_art(e),Rect2(7,0,49,46))
-			_hud_text(c,"×%s"%arrivals.size(),Rect2(0,41,65,23),20,CREAM)
-			e["species"]=species
-			e["direction"]=dir
-			e["arrival_count"]=arrivals.size()
-			e["arrivals"]=arrivals.duplicate(true)
-			var id:String="preview_group_%s_%s"%[dir,species]
-			_inspect_cards[id]=e
-			_register(id,area,c)
-			# Stable individual aliases for data inspection / accessibility. Clicking
-			# any alias opens the group detail with every actual global entry number.
-			for arrival:Dictionary in arrivals:
-				var alias:String="preview_guest_%s"%(int(arrival.arrival_index)-1)
-				_hit_rects[alias]=area
-				_hit_nodes[alias]=c
-			j+=1
+	for visitor:Dictionary in preload("res://scripts/ui/guest_queue_preview.gd").mount(_hud_layer,specs,rotate):
+		_inspect_cards[visitor.id]=visitor.info
+		_register(visitor.id,visitor.rect,visitor.node)
 
 func _render_talents_equipment() -> void:
 	if not bool(_own().get("alive",false)):return
@@ -1709,23 +1721,27 @@ func _render_talents_equipment() -> void:
 		_light_action(_hud_layer,"talent_offer",Rect2(1470,77,168,40),"选择天赋",21)
 
 func _render_market() -> void:
-	_dim(_market_layer,Rect2(Vector2.ZERO,DESIGN_SIZE),0.50)
+	_dim(_market_layer,Rect2(0,0,DESIGN_SIZE.x,535),0.50)
 	_hud_text(_market_layer,"⊘ 本局禁用：%s菜系"%state.banned_cuisine,Rect2(105,18,410,54),23,CREAM,HORIZONTAL_ALIGNMENT_LEFT)
 	_light_action(_market_layer,"pool_stock_button",Rect2(490,18,110,54),"库存",25)
-	for i in range(5):
-		var area:=Rect2(162+i*254,103,241,380)
+	var guide_index:int=_market_purchase_guide()
+	for i in range(state.market.size()):
+		var area:=Rect2(178+i*302,103,260,380)
 		var card: Dictionary=state.market[i].duplicate(true)
 		if not card.is_empty():card["price"]=state.market_price(i,0)
 		var c:=_card(_market_layer,card,area,true)
 		var preview:=_market_merge_preview(i)
 		if not preview.is_empty():_market_awakening_hint(c,preview)
+		elif guide_index==i:
+			var rim:=_action_outline(c,Rect2(4,4,c.size.x-8,c.size.y-8),Color("#e7ffb2"),5,"MarketRecommendationGlow",8)
+			_pulse_hint(rim)
 		if not card.is_empty():
 			var uid:int=int(card.get("uid",-1))
 			if _market_seen_uids.has(i) and int(_market_seen_uids[i])!=uid:_market_fade_started[i]=0.20
 			_market_seen_uids[i]=uid
 			var affordable:bool=int(state.gold)>=int(card.price)
 			c.set_meta("affordable",affordable)
-			var tag:=Rect2(area.position.x+62,area.end.y+6,117,44)
+			var tag:=Rect2(area.position.x+(area.size.x-117)*0.5,area.end.y+6,117,44)
 			var price:=_control(_market_layer,tag,"MarketPrice_%s"%i)
 			price.set_meta("affordable",affordable)
 			_texture(price,UI+"coin.svg",Rect2(18,3,36,36))
@@ -1735,7 +1751,7 @@ func _render_market() -> void:
 			var remaining:float=float(_market_fade_started.get(i,0.0))
 			c.modulate.a=lerpf(1.0,0.84,clampf(remaining/0.20,0.0,1.0))
 			c.set_meta("is_refilling",remaining>0.0)
-	var refresh:=_light_action(_market_layer,"refresh",Rect2(1501,271,137,156),"")
+	var refresh:=_light_action(_market_layer,"refresh",Rect2(1501,215,137,156),"")
 	_hud_text(refresh,"↻",Rect2(13,5,111,56),43,GOLD)
 	_hud_text(refresh,"刷新",Rect2(0,61,137,37),25,CREAM)
 	var refresh_count:=_hud_text(refresh,"×%s"%state.free_refreshes if state.free_refreshes>0 else "1",Rect2(0,102,137,40),27,GOLD)
@@ -1743,20 +1759,47 @@ func _render_market() -> void:
 	var special_tier:int=int(state.special_refresh_tier)
 	var special_count:int=int(state.special_refresh_count)
 	if special_tier>0 and special_count>0:
-		var special:=_light_action(_market_layer,"special_refresh",Rect2(1488,464,161,108),"",23,Color("#b7f3c6"))
+		var special:=_light_action(_market_layer,"special_refresh",Rect2(1488,382,161,108),"",23,Color("#b7f3c6"))
 		_hud_text(special,"专场刷新",Rect2(5,5,151,34),22,Color("#b7f3c6"))
 		_hud_text(special,"下次 %s阶"%_roman(special_tier),Rect2(5,38,151,32),20,CREAM)
 		var special_label:=_hud_text(special,"×%s"%special_count,Rect2(5,70,151,34),21,GOLD)
 		special_label.name="SpecialRefreshCount"
-	_light_action(_market_layer,"toggle_odds",Rect2(1500,590 if special_count>0 else 480,138,50),"品阶概率 ▴" if _odds_open else "品阶概率 ▾",20)
+	_light_action(_market_layer,"toggle_odds",Rect2(1500,500 if special_count>0 else 386,138,50),"品阶概率 ▴" if _odds_open else "品阶概率 ▾",20)
 	if _odds_open:
 		var odds:String=""
 		for i in range(5):odds+=("　　" if i>0 else "")+"%s  %s%%"%[_roman(i+1),int(state.tier_probabilities[i])]
-		var odds_panel:=_soft_surface(_market_layer,Rect2(359,546,954,86),0.83,true)
+		var odds_panel:=_soft_surface(_market_layer,Rect2(359,583,954,86),0.83,true)
 		odds_panel.name="TierOddsPanel"
 		_hud_text(odds_panel,odds,Rect2(9,0,936,43),25,CREAM)
 		var spice_pct:int=RuleData.MARKET_SEASONING_PERCENT
 		_hud_text(odds_panel,"菜品 %s%%　　调料 %s%%"%[100-spice_pct,spice_pct],Rect2(9,44,936,34),20,GOLD)
+
+func _market_purchase_guide()->int:
+	if is_instance_valid(sfx) and sfx.has_method("is_beginner_guidance_enabled") and not sfx.is_beginner_guidance_enabled():return -1
+	if not _can_position() or _observed_seat!=0:return -1
+	var dish:int=-1
+	var spice:int=-1
+	var merge:int=-1
+	for i in range(state.market.size()):
+		var card:Dictionary=state.market[i]
+		if card.is_empty() or int(state.gold)<int(state.market_price(i,0)):continue
+		if merge<0 and not _market_merge_preview(i).is_empty():merge=i
+		var legal:bool=card.get("kind","")=="seasoning" and str(card.get("target_mode",card.get("effect_rule",{}).get("target_mode","one")))=="direct" and state.can_deploy_market(i,-1,0)
+		if not legal:
+			for slot:int in range(GRID_SIZE):
+				if BoardRules.is_local_slot_allowed(slot) and state.can_deploy_market(i,slot,0):
+					legal=true
+					break
+		if legal:
+			if card.get("kind","")=="dish" and dish<0:dish=i
+			elif card.get("kind","")=="seasoning" and spice<0:spice=i
+	if merge>=0:return merge
+	if _count_deployed()<state.placement_limit and dish>=0:
+		return dish
+	if spice>=0:
+		return spice
+	if dish>=0:return dish
+	return -1
 
 func _render_inspect() -> void:
 	var p: Dictionary=_player(_inspect_seat)
@@ -1769,7 +1812,7 @@ func _render_inspect() -> void:
 	_register("inspect_chef",chef_area,chef_icon)
 	_label(_inspect_layer,"%s  ·  %s" % [p.name,p.chef_name],Rect2(365,106,590,37),28,GOLD,HORIZONTAL_ALIGNMENT_LEFT)
 	var xp_text:String="满级" if int(p.xp_to_next)<=0 else "%s/%s"%[p.xp,p.xp_to_next]
-	_label(_inspect_layer,"♥ %s　金币 %s　等级 %s　经验 %s　刷新 ×%s" % [p.hp,p.gold,p.chef_level,xp_text,p.free_refreshes],Rect2(365,146,880,40),22,CREAM,HORIZONTAL_ALIGNMENT_LEFT)
+	_label(_inspect_layer,"♥ %s　金币 %s　等级 %s　经验 %s" % [p.hp,p.gold,p.chef_level,xp_text],Rect2(365,146,880,40),22,CREAM,HORIZONTAL_ALIGNMENT_LEFT)
 	_action(_inspect_layer,"close_inspect",Rect2(1400,108,62,62),"×",32,true)
 	if state.phase=="service" and bool(p.alive):
 		_action(_inspect_layer,"watch_pair",Rect2(1210,106,177,58),"观战",22)
@@ -1915,12 +1958,23 @@ func _hit(p: Vector2) -> String:
 				guest_id="guest_%s"%int(g.guest_id)
 	for i in range(_hit_order.size()-1,-1,-1):
 		var id: String=_hit_order[i]
-		if (_market_open or _inspect_seat>=0) and (id.begins_with("slot_") or id.begins_with("opponent_") or id.begins_with("equipped_")):
-			continue
+		if _inspect_seat>=0 and (id.begins_with("slot_") or id.begins_with("opponent_") or id.begins_with("equipped_")):continue
+		if _market_open and (id.begins_with("opponent_") or ((id.begins_with("slot_") or id.begins_with("equipped_")) and not _can_position())):continue
+		if _spices_expanded and not _dragging and Rect2(500,630,900,164).has_point(p) and (id.begins_with("slot_") or id.begins_with("equipped_") or id.begins_with("opponent_")):continue
 		var rect: Rect2=_rect_for_id(id)
 		if rect.has_point(p):
 			return guest_id if not guest_id.is_empty() and (id.begins_with("slot_") or id.begins_with("opponent_")) else id
 	return guest_id
+
+func _is_market_blank(at:Vector2)->bool:
+	if not _market_open or _dragging or not _choice_mode.is_empty() or not _pending_seasoning.is_empty():return false
+	if not _pinned_info.is_empty() and _tip_bounds.has_point(at):return false
+	if _odds_open and Rect2(359,583,954,86).has_point(at):return false
+	if _spices_expanded and Rect2(500,630,900,164).has_point(at):return false
+	if _can_position() and Rect2(166,536,1200,42).has_point(at):return false
+	var id:String=_hit(at)
+	if id.is_empty():return true
+	return id.begins_with("slot_") and _get_card(id).is_empty()
 
 func _release_matches(id: String, at: Vector2) -> bool:
 	# A walking guest can move between button-down and button-up. Retain the
@@ -1948,6 +2002,7 @@ func _activate(id: String,pressed_uid: int=-1) -> void:
 		_render()
 		return
 	if id=="round_summary":
+		if not bool(_own().get("alive",false)):return
 		_summary_open=true
 		_market_requested=false
 		_market_open=false
@@ -1988,6 +2043,11 @@ func _activate(id: String,pressed_uid: int=-1) -> void:
 				_render()
 		return
 	if id.begins_with("recruit_choice_"):return
+	if id=="spice_stack_toggle":
+		_spices_expanded=not _spices_expanded
+		_clear_pin()
+		_render()
+		return
 	if id=="pool_stock_button":
 		_toggle_pool()
 		_sound("click")
@@ -2335,7 +2395,7 @@ func _update_hover(p: Vector2) -> void:
 		previous.modulate=previous.get_meta("base_modulate",Color.WHITE)
 		previous.modulate.a=previous_alpha
 		if previous.has_meta("hand_base_position"):
-			previous.z_index=0
+			previous.z_index=int(previous.get_meta("hand_base_z",0))
 			previous.position=previous.get_meta("hand_base_position")
 	_hover_id=id
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW if id.is_empty() else Input.CURSOR_POINTING_HAND)
@@ -2345,7 +2405,7 @@ func _update_hover(p: Vector2) -> void:
 		hovering.modulate=hovering.get_meta("base_modulate",Color.WHITE)*Color(1.10,1.07,1.02)
 		hovering.modulate.a=hover_alpha
 		if hovering.has_meta("hand_base_position"):
-			hovering.z_index=1
+			hovering.z_index=int(hovering.get_meta("hand_base_z",0))+1
 			hovering.position=Vector2(hovering.get_meta("hand_base_position"))-Vector2(0,18)
 	if not _pinned_info.is_empty():
 		return
@@ -2404,6 +2464,10 @@ func _show_inspector(kind: String,data: Dictionary,anchor: Rect2,pinned: bool) -
 					min_need=mini(min_need,int(entry.requirement))
 					max_need=maxi(max_need,int(entry.requirement))
 				rows.append("心动要求  %s"%(str(min_need) if min_need==max_need else "%s–%s"%[min_need,max_need]))
+		elif bool(copy.get("queue_preview",false)):
+			rows.append("食量 %s份 · %s侧入口" % [copy.get("max_consumptions",1),"左" if copy.get("direction","L")=="L" else "右"])
+			rows.append("心动要求 %s" % copy.get("requirement",0))
+			if pinned:rows.append("第%s位入场 · %.1fs" % [copy.get("arrival_index",1),float(copy.get("entry_tick",0))*0.5])
 		elif bool(copy.get("departed",false)):
 			rows.append("已离场")
 		else:
@@ -2737,8 +2801,37 @@ func _market_awakening_hint(c:Control,preview:Dictionary)->void:
 	if imminent:
 		var star:=_texture(panel,UI+"awakening_card_seal.svg",Rect2(26,0,26,26))
 		star.name="MarketAwakeningSoon"
-	var rim:=_action_outline(c,Rect2(4,4,c.size.x-8,c.size.y-8),Color(0.69,0.97,0.92,0.68),2,"MarketMergeGlow",8)
+	var rim:=_action_outline(c,Rect2(4,4,c.size.x-8,c.size.y-8),Color("#baffef"),5,"MarketMergeGlow",8)
 	rim.set_meta("will_awaken",imminent)
+	_pulse_hint(rim)
+
+func _market_pulse_alpha()->float:
+	# Persistent phase survives every economy/clock rebuild. The two glow
+	# styles therefore keep moving instead of restarting on each replaced node.
+	return 0.34+0.66*(cos(_highlight_clock*TAU/1.2)*0.5+0.5)
+
+func _pulse_hint(node:Control)->void:
+	node.set_meta("animated_hint",true)
+	node.modulate.a=_market_pulse_alpha()
+
+func _animate_action_highlights(delta:float)->void:
+	_highlight_clock=fmod(_highlight_clock+delta,60.0)
+	if _market_open and state!=null:
+		var alpha:float=_market_pulse_alpha()
+		for i in range(state.market.size()):
+			var card:Control=_hit_nodes.get("market_%s"%i)
+			if not is_instance_valid(card):continue
+			for name_text:String in ["MarketMergeGlow","MarketRecommendationGlow"]:
+				var glow:Control=card.get_node_or_null(name_text) as Control
+				if is_instance_valid(glow):glow.modulate.a=alpha
+	if not _dragging:return
+	var wave:float=0.72+0.28*(sin(_highlight_clock*TAU*1.6)*0.5+0.5)
+	for i in range(GRID_SIZE):
+		var node:Control=_hit_nodes.get("slot_%s"%i)
+		if not is_instance_valid(node):continue
+		var marker:TextureRect=node.get_node_or_null("DropMarker")
+		if is_instance_valid(marker) and marker.visible:
+			marker.modulate.a=float(marker.get_meta("drop_base_alpha",1.0))*wave
 
 func _is_owned_dish(uid:int)->bool:
 	if state==null or uid<0:return false
@@ -2750,7 +2843,7 @@ func _is_owned_dish(uid:int)->bool:
 func _visible_awakening_card(card:Dictionary,owner:bool)->Dictionary:
 	var copy:Dictionary=card.duplicate(true)
 	if not owner:
-		for key:String in ["merge_progress","copies","paid_value","paid_receipts","awakening_return_round","awakening_return_pending","has_entered"]:
+		for key:String in ["merge_progress","copies","nonpool_copies","paid_value","paid_receipts","awakening_return_round","awakening_return_pending","has_entered"]:
 			copy.erase(key)
 	return copy
 

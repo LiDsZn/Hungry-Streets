@@ -1,4 +1,4 @@
-# v0.5.14 运行与构建
+# v0.6.0 运行与构建
 
 ## 环境
 - Godot 4.8（标准版，Compatibility 渲染器）。
@@ -8,14 +8,14 @@
 在 Godot Project Manager 导入根目录的 project.godot，按 F5 运行整个项目。Windows 也可运行 Play.cmd；可通过 GODOT_EXE 环境变量指定 Godot 的完整路径。
 
 ## Web
-在 Godot 编辑器安装导出模板，选择 Project > Export > Web，将输出文件设为 dist/web-v0.5.14/output/index.html。也可使用命令行：
+在 Godot 编辑器安装导出模板，选择 Project > Export > Web，将输出文件设为 dist/web-v0.6.0/output/index.html。也可使用命令行：
 
     godot --headless --editor --path . --import --quit
-    godot --headless --path . --export-release Web dist/web-v0.5.14/output/index.html
+    godot --headless --path . --export-release Web dist/web-v0.6.0/output/index.html
 
 首次导出前创建输出目录。之后执行：
 
-    python tools/web/serve_web.py --directory dist/web-v0.5.14/output --port 8765
+    python tools/web/serve_web.py --directory dist/web-v0.6.0/output --port 8765
 
 浏览器打开 http://127.0.0.1:8765/index.html。不要直接以 file:// 打开导出的 HTML。静态网站托管时发布 output 目录所有文件，WASM 使用 application/wasm 类型。
 

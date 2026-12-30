@@ -44,6 +44,7 @@ var _tip_layer: Control
 var _countdown_label: Label
 var _countdown: float = PREP_DURATION
 var _market_open: bool = false
+var _settings_open: bool = false
 var _in_game: bool = false
 var _service_running: bool = false
 var _art_ready: bool = false
@@ -288,6 +289,7 @@ func _reset_hits() -> void:
 	_hover_id = ""
 
 func _show_menu() -> void:
+	_settings_open = false
 	_in_game = false
 	_market_open = false
 	_reset_hits()
@@ -327,13 +329,36 @@ func _show_menu() -> void:
 		_label(button,"%s 人"%n,Rect2(4,3,area.size.x-8,area.size.y-6),27 if has_key_art else 29,GOLD if selected else CREAM)
 		_register("match_size_%s"%n,area,button)
 	_action(_menu_layer,"start",Rect2(1050,791,330,82) if has_key_art else Rect2(671,538,330,91),"开始游戏",34)
+	_action(_menu_layer,"settings",Rect2(1238,24,192,62),"设置",26)
 	_action(_menu_layer,"encyclopedia",Rect2(1450,24,192,62),"百科",26)
-	_label(_menu_layer,"v"+str(ProjectSettings.get_setting("application/config/version","0.5.14")),Rect2(1142,881,145,34) if has_key_art else Rect2(1500,880,145,38),20,Color("#ddd2db"))
+	_label(_menu_layer,"v"+str(ProjectSettings.get_setting("application/config/version","0.6.0")),Rect2(1142,881,145,34) if has_key_art else Rect2(1500,880,145,38),20,Color("#ddd2db"))
 	state = null
 	_pinned_info.clear()
 	_tip_info.clear()
 	_tip_bounds = Rect2()
 	_hover_suppressed_id = ""
+
+func _show_audio_settings()->void:
+	_show_menu()
+	_settings_open=true
+	_reset_hits()
+	_dim(_menu_layer,Rect2(Vector2.ZERO,DESIGN_SIZE),0.70)
+	_panel(_menu_layer,Rect2(555,220,562,555))
+	_label(_menu_layer,"设置",Rect2(580,278,512,75),40,GOLD,HORIZONTAL_ALIGNMENT_CENTER,false,true)
+	var audio:=get_node_or_null("/root/GameAudio")
+	if audio==null:
+		_action(_menu_layer,"settings_close",Rect2(672,590,328,68),"关闭",29)
+		return
+	var music:bool=audio.is_music_enabled()
+	var effects:bool=audio.is_sfx_enabled()
+	_label(_menu_layer,"背景音乐",Rect2(615,376,220,66),30,CREAM,HORIZONTAL_ALIGNMENT_LEFT)
+	_action(_menu_layer,"settings_music",Rect2(875,376,176,66),"开启" if music else "关闭",29,false,Color(1.08,1.18,1.02) if music else Color(0.76,0.72,0.81))
+	_label(_menu_layer,"音效",Rect2(615,468,220,66),30,CREAM,HORIZONTAL_ALIGNMENT_LEFT)
+	_action(_menu_layer,"settings_sfx",Rect2(875,468,176,66),"开启" if effects else "关闭",29,false,Color(1.08,1.18,1.02) if effects else Color(0.76,0.72,0.81))
+	var guidance:bool=audio.is_beginner_guidance_enabled()
+	_label(_menu_layer,"新手指引",Rect2(615,560,220,66),30,CREAM,HORIZONTAL_ALIGNMENT_LEFT)
+	_action(_menu_layer,"settings_guidance",Rect2(875,560,176,66),"开启" if guidance else "关闭",29,false,Color(1.08,1.18,1.02) if guidance else Color(0.76,0.72,0.81))
+	_action(_menu_layer,"settings_close",Rect2(672,665,328,68),"关闭",29)
 
 func _selected_match_size() -> int:
 	var count:int=int(get_tree().get_meta(MATCH_SIZE_META,4))
@@ -629,7 +654,9 @@ func _input(event: InputEvent) -> void:
 		if audio!=null:audio.unlock_audio()
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			if _dragging:
+			if _settings_open:
+				_show_menu()
+			elif _dragging:
 				_finish_drag(Vector2(-100, -100))
 			elif not _pinned_info.is_empty():
 				_clear_pin()
@@ -687,6 +714,21 @@ func _release_matches(id: String, at: Vector2) -> bool:
 	return _hit(at) == id
 
 func _activate(id: String, pressed_uid: int = -1) -> void:
+	if id=="settings":
+		_show_audio_settings()
+		return
+	if _settings_open:
+		if id=="settings_close":
+			_show_menu()
+			return
+		var audio:=get_node_or_null("/root/GameAudio")
+		if audio!=null:
+			if id=="settings_music":audio.set_music_enabled(not audio.is_music_enabled())
+			elif id=="settings_sfx":audio.set_sfx_enabled(not audio.is_sfx_enabled())
+			elif id=="settings_guidance":audio.set_beginner_guidance_enabled(not audio.is_beginner_guidance_enabled())
+			else:return
+			_show_audio_settings()
+		return
 	if id.begins_with("match_size_") and not _in_game:
 		var count:int=int(id.get_slice("_",2))
 		if count in MATCH_SIZES:

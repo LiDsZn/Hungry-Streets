@@ -5,7 +5,7 @@ const CUISINES := ["云都","镜湖","赤炉","星野"]
 const SLOT_COUNT := 16
 const PLACEMENT_LIMITS := [4,4,5,5,6,7]
 const HAND_CAPACITY := 8
-const MARKET_COUNT := 5
+const MARKET_COUNT := 4
 const MARKET_SEASONING_PERCENT := 40
 const TIER_BASE_ATTRACTION := [1,3,5,8,11]
 const SKILL_UPGRADE_LEVELS := [6,12]
@@ -154,7 +154,7 @@ const TALENT_RULES := {
 	"买一送一": {"id":"maiyisongyi","name":"买一送一","effect":"每卖出1份己方菜品，随机1道其他待售己方菜品吸引力+1。","description":"每卖出1份己方菜品，随机1道其他待售己方菜品吸引力+1。","effect_bbcode":"每卖出1份己方菜品，随机1道其他待售己方菜品吸引力+1。","keywords":[],"trigger":"friendly_consume","op":"sale_other_attraction","value":1},
 	"满街飘香": {"id":"manjiepiaoxiang","name":"满街飘香","effect":"己方主动技能冷却-1秒，最低1秒。","description":"己方主动技能冷却-1秒，最低1秒。","effect_bbcode":"己方主动技能冷却-1秒，最低1秒。","keywords":[],"trigger":"active","op":"reduce_interval","value":1,"min_interval":1},
 	"邻摊搭手": {"id":"lintandashou","name":"邻摊搭手","effect":"出餐时，同排相邻且菜系不同的菜品吸引力+1。","description":"出餐时，同排相邻且菜系不同的菜品吸引力+1。","effect_bbcode":"出餐时，同排相邻且菜系不同的菜品吸引力+1。","keywords":[],"trigger":"lock","op":"battle_bonus_adjacent_cross_cuisine","value":1},
-	"后发制人": {"id":"houfazhiren","name":"后发制人","effect":"每回合首份己方菜品卖出后，所有待售己方菜品吸引力+1。","description":"每回合首份己方菜品卖出后，所有待售己方菜品吸引力+1。","effect_bbcode":"每回合首份己方菜品卖出后，所有待售己方菜品吸引力+1。","keywords":[],"trigger":"friendly_consume","op":"friendly_bonus","value":1,"limit":1},
+	"后发制人": {"id":"houfazhiren","name":"后发制人","effect":"每回合首份菜品卖出后，所有菜品吸引力+1。","description":"每回合首份菜品卖出后，所有菜品吸引力+1。","effect_bbcode":"每回合首份菜品卖出后，所有菜品吸引力+1。","keywords":[],"trigger":"friendly_consume","op":"friendly_bonus","value":1,"limit":1},
 	"有备无患": {"id":"youbeiwuhuan","name":"有备无患","effect":"后排菜品首次递补到前排时，吸引力+2。","description":"后排菜品首次递补到前排时，吸引力+2。","effect_bbcode":"后排菜品首次递补到前排时，吸引力+2。","keywords":[],"trigger":"promote","op":"first_rear_promotion_attraction","value":2},
 	"以旧换新": {"id":"yijiuhuanxin","name":"以旧换新","effect":"每回合首次出售菜品卡牌时，获得3金币。","description":"每回合首次出售菜品卡牌时，获得3金币。","effect_bbcode":"每回合首次出售菜品卡牌时，获得3金币。","keywords":[],"trigger":"sell","op":"first_sale_bonus","value":2,"limit":1},
 	"低阶研习": {"id":"dijieyanxi","name":"低阶研习","effect":"Ⅲ阶以下菜品合成时，等级额外+1。","description":"Ⅲ阶以下菜品合成时，等级额外+1。","effect_bbcode":"Ⅲ阶以下菜品合成时，等级额外+1。","keywords":[],"trigger":"merge","op":"low_tier_merge","tier_max":3,"value":1},

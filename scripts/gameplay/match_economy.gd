@@ -116,7 +116,7 @@ func _new_player(seat: int) -> Dictionary:
 		"chef_id":"","chef_name":"","chef_confirmed":false,
 		"hp":Catalogue.STARTING_HP,"gold":Catalogue.STARTING_GOLD,"xp":0,"chef_level":1,"xp_to_next":XP_THRESHOLDS[0],
 		"placement_limit":PLACEMENT_LIMITS[0],"tier_probabilities":[100,0,0,0,0],"free_refreshes":1,
-		"market":[{},{},{},{},{}],"hand":[],"slots":Board.empty_slots(),
+		"market":[{},{},{},{}],"hand":[],"slots":Board.empty_slots(),
 		"talents":[],"talent_offer":[],"talent_pending":0,"equipment_inventory":[],"equipment_offer":[],"equipment_pending":0,"last_rare_spice":"","last_rare_spice_round":0,
 		"reserved_next":[],"reserved_market":[],"recruit_offer":[],"recruit_offer_kind":"",
 		"special_refresh_vouchers":[],"transfer_levels":0,"last_cuisine_sales":{},"last_three_cuisine_exclusive":false,"last_locked_gold":0,"paid_used_seasonings":[],"alive":true,"rank":0,"confirmed":false,
@@ -176,6 +176,7 @@ func _new_card(id: String) -> Dictionary:
 	card["stock"]=Catalogue.dish_portions(1) if card["kind"]=="dish" else 0
 	card["copies"]=1 if card["kind"]=="dish" else 0
 	if card["kind"]=="dish":
+		card["nonpool_copies"]=0
 		card["merge_progress"]=0
 		card["awakened"]=false
 		card["awakening_return_pending"]=false
@@ -189,6 +190,42 @@ func _new_card(id: String) -> Dictionary:
 	card["retained_keywords"]=[]
 	card["pending_retained_keywords"]=[]
 	return card
+
+# Only an actually owned awakened dish qualifies its owner for non-stock
+# market offers; a discarded or sold awakened dish cannot grant this benefit.
+func _has_awakened_dish(seat:int,id:String)->bool:
+	if not _valid_seat(seat):return false
+	for collection in [players[seat]["hand"],players[seat]["slots"]]:
+		for card:Dictionary in collection:
+			if card.get("id","")==id and bool(card.get("awakened",false)):return true
+	return false
+
+# Copies is the physical shared-pool ledger. Nonpool copies still represent
+# actual purchased cards and add levels/effects when merged, but do not count
+# towards the four-physical-card awakening threshold or return to the pool.
+func _set_market_pool_exemption(card:Dictionary,exempt:bool)->void:
+	if card.get("kind","")!="dish":return
+	card["copies"]=0 if exempt else 1
+	card["nonpool_copies"]=1 if exempt else 0
+
+func _apply_market_pool_exemption(card:Dictionary,seat:int)->void:
+	if card.get("kind","")=="dish" and _has_awakened_dish(seat,String(card["id"])):
+		_set_market_pool_exemption(card,true)
+
+# Preserve the established rule that offers already drawn are purchasable.
+# If ownership of the awakened dish is lost, however, a zero-copy offer must
+# reserve a real copy again or be replaced if none remain.
+func _restore_market_reservations(seat:int,id:String)->void:
+	if _has_awakened_dish(seat,id):return
+	var market:Array=players[seat]["market"]
+	for i in range(market.size()):
+		var card:Dictionary=market[i]
+		if card.get("id","")!=id or int(card.get("nonpool_copies",0))==0:continue
+		if remaining_copies(id)>0:
+			_set_market_pool_exemption(card,false)
+		else:
+			market[i]={}
+			_refill_market_slot(seat,i)
 
 func _used_copies(id: String) -> int:
 	var total: int=0
@@ -317,6 +354,8 @@ func _refill_market_slot(seat: int,index: int,exact_tier:int=0) -> void:
 	var card:Dictionary=_roll_seasoning(seat,exact_tier) if seasoning_first else _roll_dish(seat,"",5,false,exact_tier)
 	if card.is_empty():
 		card=_roll_dish(seat,"",5,false,exact_tier) if seasoning_first else _roll_seasoning(seat,exact_tier)
+	# _roll_dish still requires remaining_copies > 0, even for awakened owners.
+	_apply_market_pool_exemption(card,seat)
 	players[seat]["market"][index]=card
 
 func _shuffle_ids(values:Array,rng:RandomNumberGenerator) -> Array:
@@ -336,6 +375,7 @@ func _fill_refresh_slot(seat:int,index:int,reserved_slot:int)->void:
 	var p:Dictionary=players[seat]
 	if index==reserved_slot and not p["reserved_market"].is_empty():
 		p["market"][index]=p["reserved_market"].pop_front()
+		_apply_market_pool_exemption(p["market"][index],seat)
 	else:
 		_refill_market_slot(seat,index)
 
@@ -343,7 +383,7 @@ func _fill_all_markets() -> void:
 	var alive_ids: Array=[]
 	var reserved_slots:Dictionary={}
 	for p in players:
-		p["market"]=[{},{},{},{},{}]
+		p["market"]=[{},{},{},{}]
 		if p["alive"]:
 			alive_ids.append(p["seat"])
 	var order: Array=_shuffle_ids(alive_ids,_rng_shop)
@@ -363,7 +403,7 @@ func refresh_market(seat: int=0) -> bool:
 		p["gold"]=int(p["gold"])-1
 	else:
 		return false
-	p["market"]=[{},{},{},{},{}]
+	p["market"]=[{},{},{},{}]
 	var reserved_slot:int=_reserved_refresh_slot(seat)
 	for i in range(MARKET_COUNT):
 		_fill_refresh_slot(seat,i,reserved_slot)
@@ -374,7 +414,7 @@ func refresh_special_market(seat:int=0)->bool:
 	if not _can_trade(seat) or players[seat]["special_refresh_vouchers"].is_empty(): return false
 	var p:Dictionary=players[seat]
 	var tier:int=int(p["special_refresh_vouchers"].pop_front())
-	p["market"]=[{},{},{},{},{}]
+	p["market"]=[{},{},{},{}]
 	for i in range(MARKET_COUNT): _refill_market_slot(seat,i,tier)
 	changed.emit()
 	return true
@@ -396,7 +436,10 @@ func _can_buy(index: int,expected_uid: int,seat: int) -> bool:
 		return false
 	var card: Dictionary=players[seat]["market"][index]
 	var price: int=market_price(index,seat)
-	return not card.is_empty() and price>=0 and int(players[seat]["gold"])>=price and (expected_uid<0 or int(card["uid"])==expected_uid)
+	if card.is_empty() or price<0 or int(players[seat]["gold"])<price or (expected_uid>=0 and int(card["uid"])!=expected_uid):return false
+	if card.get("kind","")=="dish" and int(card.get("nonpool_copies",0))>0 and not _has_awakened_dish(seat,String(card["id"])):
+		return remaining_copies(String(card["id"]))>0
+	return true
 
 func _purchase(index: int,seat: int) -> Dictionary:
 	var p: Dictionary=players[seat]
@@ -405,6 +448,8 @@ func _purchase(index: int,seat: int) -> Dictionary:
 	p["gold"]=int(p["gold"])-price
 	p["purchase_count"]=int(p["purchase_count"])+1
 	p["market"][index]={}
+	if card.get("kind","")=="dish":
+		_set_market_pool_exemption(card,_has_awakened_dish(seat,String(card["id"])))
 	card["paid_value"]=price
 	if card["kind"]=="dish" and price>0:
 		card["paid_receipts"]=[round_number]
@@ -955,9 +1000,9 @@ func can_drop(source_kind:String,source_index:int,target_slot:int,seat:int=0,sec
 		"market": return can_deploy_market(source_index,target_slot,seat)
 		"slot","board": return can_move_dish(source_index,target_slot,seat)
 		"equipment","gear":
-			return _can_play(seat) and _valid_local_slot(target_slot) and not players[seat]["slots"][target_slot].is_empty() and source_index>=0 and source_index<players[seat]["equipment_inventory"].size()
+			return _can_play(seat) and _valid_local_slot(target_slot) and not players[seat]["slots"][target_slot].is_empty() and source_index>=0 and source_index<players[seat]["equipment_inventory"].size() and String(players[seat]["slots"][target_slot].get("equipment",""))!=String(players[seat]["equipment_inventory"][source_index])
 		"equipped":
-			return _can_play(seat) and _valid_local_slot(source_index) and _valid_local_slot(target_slot) and source_index!=target_slot and not players[seat]["slots"][target_slot].is_empty() and String(players[seat]["slots"][source_index].get("equipment",""))!=""
+			return _can_play(seat) and _valid_local_slot(source_index) and _valid_local_slot(target_slot) and source_index!=target_slot and not players[seat]["slots"][target_slot].is_empty() and String(players[seat]["slots"][source_index].get("equipment",""))!="" and String(players[seat]["slots"][target_slot].get("equipment",""))!=String(players[seat]["slots"][source_index].get("equipment",""))
 	return false
 
 func _recruit(seat:int,cuisine:String,reserve_next:bool=false,tier_max:int=5,highest:bool=false) -> bool:
@@ -1131,6 +1176,7 @@ func _merge_into(incoming:Dictionary,target:Dictionary,target_index:int,seat:int
 	# is preserved for diagnostics only and cannot gate a talent.
 	_add_level_feedback(seat,target,int(incoming["level"]),{},"merge",String(incoming["id"]))
 	target["copies"]=int(target["copies"])+int(incoming["copies"])
+	target["nonpool_copies"]=int(target.get("nonpool_copies",0))+int(incoming.get("nonpool_copies",0))
 	target["paid_value"]=int(target.get("paid_value",0))+int(incoming.get("paid_value",0))
 	# All physical copies remain committed; diagnostic receipt history is
 	# retained without limiting any gain or subtracting a talent reward.
@@ -1186,7 +1232,7 @@ func _merge_into(incoming:Dictionary,target:Dictionary,target_index:int,seat:int
 	if "勤俭持家" in p["talents"] and not p["refund_used"]:
 		p["refund_used"]=true
 		p["gold"]=int(p["gold"])+int(Catalogue.TALENT_RULES["勤俭持家"]["value"])
-	target["merge_progress"]=mini(3,int(target["copies"])-1)
+	target["merge_progress"]=clampi(int(target["copies"])-1,0,3)
 	# Commit the entire triggering merge using the prior effect values before
 	# activating the awake effect. No effect is retroactively replayed.
 	if not bool(target.get("awakened",false)) and int(target["copies"])>=4:
@@ -1207,6 +1253,10 @@ func _activate_awakening(target:Dictionary,from_slot:int,seat:int)->void:
 	if from_slot>=0:
 		p["slots"][from_slot]={}
 		p["hand"].append(target)
+	# Same-name offers that were physically reserved before this awakening are
+	# immediately released; future purchases of them require no pool copies.
+	for offer:Dictionary in p["market"]:
+		if offer.get("id","")==target["id"]:_set_market_pool_exemption(offer,true)
 	# If the target was already held, update that same dictionary in-place.
 	_pending_awaken_events.append({"seat":seat,"uid":target["uid"],"card_id":target["id"],"card":target.duplicate(true),"from_slot":from_slot,"round":round_number})
 
@@ -1353,6 +1403,7 @@ func sell_hand(index: int,seat: int=0) -> bool:
 		_apply_sale_gold(card,p)
 		_return_equipment(card,seat)
 	p["hand"].remove_at(index)
+	if bool(card.get("awakened",false)):_restore_market_reservations(seat,String(card["id"]))
 	changed.emit()
 	return true
 
@@ -1367,6 +1418,7 @@ func sell_slot(index: int,seat: int=0) -> bool:
 	_return_equipment(card,seat)
 	_apply_sale_gold(card,p)
 	p["slots"][index]={}
+	if bool(card.get("awakened",false)):_restore_market_reservations(seat,String(card["id"]))
 	changed.emit()
 	return true
 
@@ -1412,6 +1464,8 @@ func equip_from_inventory(equipment_index: int,slot_index: int,seat: int=0) -> b
 	if p["slots"][slot_index].is_empty() or equipment_index<0 or equipment_index>=p["equipment_inventory"].size():
 		return false
 	var gear: String=p["equipment_inventory"][equipment_index]
+	if String(p["slots"][slot_index].get("equipment",""))==gear:
+		return false
 	p["equipment_inventory"].remove_at(equipment_index)
 	_return_equipment(p["slots"][slot_index],seat)
 	p["slots"][slot_index]["equipment"]=gear
@@ -1425,6 +1479,8 @@ func move_equipment(from_slot: int,to_slot: int,seat: int=0) -> bool:
 	if board[from_slot].is_empty() or board[to_slot].is_empty() or String(board[from_slot].get("equipment",""))=="":
 		return false
 	var old: String=board[from_slot]["equipment"]
+	if String(board[to_slot].get("equipment",""))==old:
+		return false
 	board[from_slot]["equipment"]=board[to_slot]["equipment"]
 	board[to_slot]["equipment"]=old
 	changed.emit()
@@ -1562,6 +1618,7 @@ func _trim_hand_for_service(seat: int) -> void:
 		if bool(dropped.get("awakened",false)):
 			p["awakening_trimmed"].append({"uid":dropped["uid"],"card_id":dropped["id"],"round":round_number,"copies":dropped["copies"]})
 		_return_equipment(dropped,seat)
+		if bool(dropped.get("awakened",false)):_restore_market_reservations(seat,String(dropped["id"]))
 
 func _clear_temporary(seat:int) -> void:
 	var p:Dictionary=players[seat]
@@ -1683,7 +1740,7 @@ func _apply_round_start_effects(seat:int) -> void:
 func _release_eliminated(seat: int) -> void:
 	var p: Dictionary=players[seat]
 	p["slots"]=Board.empty_slots()
-	p["market"]=[{},{},{},{},{}]
+	p["market"]=[{},{},{},{}]
 	p["hand"]=[]
 	p["reserved_next"]=[]
 	p["reserved_market"]=[]

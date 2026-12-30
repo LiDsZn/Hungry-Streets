@@ -548,7 +548,7 @@ func _ranking_records() -> Array:
 	return rows
 
 func _remove_private_card_growth(card:Dictionary)->void:
-	for key:String in ["merge_progress","copies","paid_value","paid_receipts","awakening_return_round","awakening_return_pending","has_entered"]:
+	for key:String in ["merge_progress","copies","nonpool_copies","paid_value","paid_receipts","awakening_return_round","awakening_return_pending","has_entered"]:
 		card.erase(key)
 
 func get_player_public(player_id:int,viewer_id:int=0) -> Dictionary:

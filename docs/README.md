@@ -1,4 +1,4 @@
-# Hungry Streets v0.5.14 文档
+# Hungry Streets v0.6.0 文档
 
 - [游戏介绍](../README.md)
 - [快速上手](player/QUICK_START.md)

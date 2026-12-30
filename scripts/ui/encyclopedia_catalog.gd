@@ -9,8 +9,10 @@ const RULES := [
 	{"id":"immediate","name":"美食街对决","asset_path":"res://assets/board/street.png","summary":"每回合，厨师两两对决，在美食街两侧争夺食客。","details":["备战后自动营业，食客沿街寻找心仪的菜品。第1回合两位食客分别从两端入场，初始心动要求均为1，每位最多吃1份。","每到一列，食客优先选择吸引力最高、达到心动要求又符合口味的菜品；两道菜同分时随机选择。每吃一份菜，厨师获得1点人气。菜品售罄才离开摊位。"],"rule_ref":"MATCH、SERV、SETTLE"},
 	{"id":"damage","name":"人气与胜负","asset_path":"res://assets/board/street.png","summary":"本回合人气更高的一方获胜，败方扣血。","details":["每回合人气从0开始。败方扣血 = 双方人气差 + 基础扣血；平局双方不扣血，下回合各额外获得1次免费刷新；败方下回合也额外获得1次免费刷新。第1–3回合基础扣1点，之后每3回合增加3点（1、4、7、10……）。","例如：第4回合，人气2:5，败方扣7点生命（人气差3 + 基础4）。"],"rule_ref":"SETTLE-001、SETTLE-002"},
 	{"id":"ranking","name":"淘汰与排名","asset_path":"res://assets/board/street.png","summary":"生命归零即淘汰，最后存活的厨师夺冠。","details":["每位厨师开局拥有36点生命。越早淘汰，名次越低。若同一回合淘汰，结算后生命更高者排名在前，其次比较本回合开始时的生命，仍相同则随机决定。"],"rule_ref":"SETTLE-003、SETTLE-005"},
-	{"id":"awakening","name":"菜品觉醒","asset_path":"res://assets/board/street.png","summary":"四张同名菜品合成后觉醒，卡牌效果获得强化。","details":["同一道菜与3张同名菜品合成后觉醒，强化卡牌效果并回到手牌，保留原等级和稀有香料。","仅提升等级不会推进觉醒。再次上阵可触发强化后的上阵效果。"],"rule_ref":"CARD"},
-	{"id":"guest_states","name":"食客状态","asset_path":"res://assets/board/street.png","summary":"喜甜、喜酸、喜清会改变食客对双方菜品的吸引力。","details":["喜甜：双方【甜品】对该食客的吸引力增加。","喜酸：双方带【酸味】的菜品对该食客的吸引力增加。","喜清：双方不带【酸味】的菜品对该食客的吸引力增加，包含不带酸味的甜品。","例如，喜甜+2使双方甜品对该食客的吸引力+2。"],"rule_ref":"SERV-003"}
+	{"id":"awakening","name":"菜品觉醒","asset_path":"res://assets/board/street.png","summary":"四张同名菜品合成后觉醒，卡牌效果获得强化。","details":["同一道菜与3张同名菜品合成后觉醒，强化卡牌效果并回到手牌，保留原等级和稀有香料。","仅提升等级不会推进觉醒。再次上阵可触发强化后的上阵效果。","持有已觉醒菜品时，购买同名菜品不消耗库存；库存为0时无法刷新到该菜品。"],"rule_ref":"CARD"},
+	{"id":"guest_states","name":"食客状态","asset_path":"res://assets/board/street.png","summary":"喜甜、喜酸、喜清会改变食客对双方菜品的吸引力。","details":["喜甜：双方【甜品】对该食客的吸引力增加。","喜酸：双方带【酸味】的菜品对该食客的吸引力增加。","喜清：双方不带【酸味】的菜品对该食客的吸引力增加，包含不带酸味的甜品。","例如，喜甜+2使双方甜品对该食客的吸引力+2。"],"rule_ref":"SERV-003"},
+	{"id":"hand_capacity","name":"手牌","asset_path":"res://assets/board/street.png","summary":"手牌上限8张。","details":["手牌可以暂时超出上限，出餐时清理多出的牌。稀有香料不占手牌上限。"],"rule_ref":"CARD"},
+	{"id":"rare_spices","name":"稀有香料","asset_path":"res://assets/board/street.png","summary":"每道菜品最多装备1件稀有香料，同名香料不能重复装备。","details":["更换稀有香料时，原香料回到库存。藤若的连香只为未装备且未收到共享的菜品共享效果，共享效果不叠加。"],"rule_ref":"EQUIP"}
 ]
 const CHEF_ASSETS := {
 	"human_female":{"file":"Chef_Human_Female","species":"人类","appearance":"紫发髻、紫花围裙、金色行徽。"},
