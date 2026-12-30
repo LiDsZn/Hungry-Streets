@@ -1,0 +1,17 @@
+# Godot import/build cache
+.godot/
+.import/
+export/
+build/
+dist/
+# Project-local runtime and temporary QA
+userdata/
+qa_output/
+test_artifacts/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+# Python development cache
+__pycache__/
+*.pyc
